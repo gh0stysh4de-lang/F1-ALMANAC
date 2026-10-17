@@ -195,6 +195,173 @@ def ensure_status(status_text, statuses_map):
     return new_id
 
 
+def ensure_circuit(circuit_data, circuits_map):
+    """Add a circuit to BQ if it's not in the circuits table yet (same
+    pattern as ensure_driver/ensure_constructor)."""
+    ref = circuit_data["circuitId"]
+    if ref in circuits_map:
+        return circuits_map[ref]
+
+    result = list(client.query(f"SELECT MAX(circuitId) AS max_id FROM `{PROJECT_ID}.{DATASET}.circuits`").result())
+    new_id = (result[0].max_id or 0) + 1
+    loc = circuit_data.get("Location", {})
+    row = {
+        "circuitId": new_id,
+        "circuitRef": ref,
+        "name": circuit_data.get("circuitName"),
+        "location": loc.get("locality"),
+        "country": loc.get("country"),
+        "lat": float(loc["lat"]) if loc.get("lat") else None,
+        "lng": float(loc["long"]) if loc.get("long") else None,
+        "alt": None,
+        "url": circuit_data.get("url"),
+    }
+    df = pd.DataFrame([row])
+    for col in ("lat", "lng", "alt"):
+        df[col] = df[col].astype("float64")
+    client.load_table_from_dataframe(
+        df, f"{PROJECT_ID}.{DATASET}.circuits",
+        job_config=bigquery.LoadJobConfig(write_disposition=bigquery.WriteDisposition.WRITE_APPEND)
+    ).result()
+    circuits_map[ref] = new_id
+    log.info(f"  New circuit: {circuit_data.get('circuitName')} -> ID {new_id}")
+    return new_id
+
+
+# ============ Race Calendar Sync ============
+def _clean_none(value):
+    """BigQuery <NA>/NaN -> None, so rows copied from the races table are plain."""
+    try:
+        return None if pd.isna(value) else value
+    except (TypeError, ValueError):
+        return value
+
+
+def _session(race, key):
+    """(date, time) of a weekend session from a Jolpica schedule entry."""
+    sess = race.get(key) or {}
+    t = sess.get("time")
+    if t and t.endswith("Z"):
+        t = t[:-1]  # races table stores times without the trailing Z
+    return sess.get("date"), t
+
+
+def plan_calendar(schedule, existing, circuit_id_for, next_id):
+    """Reconcile the Jolpica schedule with the races already in BigQuery.
+
+    Returns (rows, dropped, notes): the full list of current-season races to
+    write, existing races that are no longer on the calendar, and a
+    human-readable list of what changed.
+
+    Why this exists: results are attached to races by (year, round). The races
+    table is a static snapshot (it came from the Kaggle dump), so when the real
+    calendar changes mid-season, every round after the change is off by one and
+    results land on the wrong Grand Prix. That happened when the Bahrain GP was
+    moved to Sepang (Oct 4) as a new round 16, between Azerbaijan and
+    Singapore: Jolpica's round 16 results were stored on the table's round 16,
+    which was Singapore.
+
+    Existing races are matched by race date first (stable, unique), then by
+    circuit for a race that was merely moved. A matched race keeps its raceId,
+    name, url etc. and only gets its round number corrected; only genuinely new
+    races take their details from Jolpica. That keeps existing display names
+    and ids untouched.
+    """
+    by_date = {str(r["date"]): r for r in existing}
+    used = set()
+    rows, notes = [], []
+
+    for race in sorted(schedule, key=lambda r: int(r["round"])):
+        circuit_id = circuit_id_for(race["Circuit"])
+        rnd = int(race["round"])
+
+        old = by_date.get(race["date"])
+        if old is not None and int(old["raceId"]) in used:
+            old = None
+        if old is None:
+            for cand in existing:
+                if int(cand["raceId"]) not in used and int(cand["circuitId"]) == circuit_id:
+                    old = cand
+                    break
+
+        if old is None:
+            race_id = next_id
+            next_id += 1
+            fp1 = _session(race, "FirstPractice")
+            fp2 = _session(race, "SecondPractice")
+            fp3 = _session(race, "ThirdPractice")
+            quali = _session(race, "Qualifying")
+            sprint = _session(race, "Sprint")
+            race_time = race.get("time")
+            if race_time and race_time.endswith("Z"):
+                race_time = race_time[:-1]
+            rows.append({
+                "raceId": race_id, "year": CURRENT_YEAR, "round": rnd,
+                "circuitId": circuit_id, "name": race["raceName"],
+                "date": race["date"], "time": race_time, "url": race.get("url"),
+                "fp1_date": fp1[0], "fp1_time": fp1[1],
+                "fp2_date": fp2[0], "fp2_time": fp2[1],
+                "fp3_date": fp3[0], "fp3_time": fp3[1],
+                "quali_date": quali[0], "quali_time": quali[1],
+                "sprint_date": sprint[0], "sprint_time": sprint[1],
+            })
+            notes.append(f"added: round {rnd} {race['raceName']} ({race['date']}) -> raceId {race_id}")
+        else:
+            race_id = int(old["raceId"])
+            row = {k: _clean_none(v) for k, v in old.items()}
+            if int(old["round"]) != rnd:
+                notes.append(f"round {int(old['round'])} -> {rnd}: {old['name']}")
+                row["round"] = rnd
+            if str(old["date"]) != race["date"]:
+                notes.append(f"date {old['date']} -> {race['date']}: {old['name']}")
+                row["date"] = race["date"]
+            rows.append(row)
+        used.add(race_id)
+
+    dropped = [r for r in existing if int(r["raceId"]) not in used]
+    return rows, dropped, notes
+
+
+def sync_race_calendar():
+    """Make the races table match Jolpica's current-season calendar BEFORE any
+    results are attached to it. Fails loudly (raises) if the schedule can't be
+    fetched — carrying on with a stale calendar is exactly what silently put
+    results on the wrong race."""
+    log.info("Syncing race calendar with Jolpica...")
+    schedule = []
+    for page in fetch(f"{CURRENT_YEAR}"):
+        schedule.extend(page["RaceTable"]["Races"])
+    if not schedule:
+        raise RuntimeError("Could not fetch the season schedule from Jolpica; refusing to continue with a possibly stale races table.")
+
+    existing = client.query(
+        f"SELECT * FROM `{PROJECT_ID}.{DATASET}.races` WHERE year = {CURRENT_YEAR}"
+    ).to_dataframe().to_dict("records")
+    existing_ids = {int(r["raceId"]) for r in existing}
+
+    circuits_map = {
+        row.circuitRef: row.circuitId
+        for row in client.query(f"SELECT circuitId, circuitRef FROM `{PROJECT_ID}.{DATASET}.circuits`").result()
+    }
+    next_id = list(client.query(
+        f"SELECT MAX(raceId) AS max_id FROM `{PROJECT_ID}.{DATASET}.races`"
+    ).result())[0].max_id + 1
+
+    rows, dropped, notes = plan_calendar(
+        schedule, existing, lambda c: ensure_circuit(c, circuits_map), next_id
+    )
+
+    if not notes and not dropped:
+        log.info(f"  Calendar already in sync ({len(rows)} races)")
+        return
+
+    for n in notes:
+        log.info(f"  {n}")
+    for r in dropped:
+        log.warning(f"  no longer on the calendar, removing: round {r['round']} {r['name']} (raceId {r['raceId']})")
+    merge_and_write("races", rows, existing_ids)
+
+
 # ============ Fetch Current Season ============
 def fetch_results(drivers_map, constructors_map, races_map, statuses_map):
     """Fetch race results for current season."""
@@ -507,6 +674,9 @@ def merge_and_write(table, new_rows, race_ids_current):
 # ============ Main ============
 def main():
     log.info(f"=== F1 Weekly Update: {CURRENT_YEAR} season ===")
+
+    # Must run first: every later step attaches data to races by (year, round).
+    sync_race_calendar()
 
     drivers_map, constructors_map, races_map, race_ids_current, statuses_map = build_mappings()
 
