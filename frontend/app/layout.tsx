@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Exo_2 } from "next/font/google";
 import "./globals.css";
+import { GoogleTagManager } from "@next/third-parties/google";
 import { AiChat } from "@/components/ai-chat";
 import { CosmicBackground } from "@/components/cosmic-background";
 
@@ -57,6 +58,7 @@ export default function RootLayout({
         {children}
         <AiChat />
       </body>
+        <GoogleTagManager gtmId="GTM-WB22HWP6" />
     </html>
   );
 }
