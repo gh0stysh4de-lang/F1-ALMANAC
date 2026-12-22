@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { sendGTMEvent } from "@next/third-parties/google";
 
 const GOLD = "rgba(203, 169, 86, 0.9)";
 const SILVER = "rgba(156, 164, 184, 0.9)";
@@ -137,7 +138,11 @@ export function PodiumsTable({
 
         <button
           type="button"
-          onClick={() => setMode(mode === "race" ? "sprint" : "race")}
+          onClick={() => {
+            const nextMode: Mode = mode === "race" ? "sprint" : "race";
+            sendGTMEvent({ event: "podiums_mode_change", mode: nextMode });
+            setMode(nextMode);
+          }}
           className="relative h-[13px] w-[25px] rounded-full border border-white/[0.08] bg-white/[0.05] transition"
           aria-label="Toggle podium mode"
         >
