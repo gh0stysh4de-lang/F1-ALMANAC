@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { sendGTMEvent } from "@next/third-parties/google";
 import { AlmanacHeader } from "@/components/almanac-header";
 import { GlassPanel } from "@/components/glass-panel";
 import { PilotStandings } from "@/components/pilot-standings";
@@ -53,6 +54,15 @@ export default function SeasonsPage() {
     },
     [revealContent]
   );
+
+  const selectSeason = (year: number, method: "picker" | "header") => {
+    sendGTMEvent({
+      event: "season_select",
+      season_year: year,
+      selection_method: method,
+    });
+    handleSeasonSelect(year);
+  };
 
   return (
     <main className="relative min-h-screen w-full overflow-hidden">
@@ -107,7 +117,7 @@ export default function SeasonsPage() {
           <div className="relative z-[200] shrink-0">
             <AlmanacHeader
               season={season ?? undefined}
-              onSeasonChange={handleSeasonSelect}
+              onSeasonChange={(year) => selectSeason(year, "header")}
               mode={mode}
               onModeChange={setMode}
             />
@@ -125,7 +135,7 @@ export default function SeasonsPage() {
               }}
             >
               {season === null ? (
-                <SeasonPicker onSelect={handleSeasonSelect} />
+                <SeasonPicker onSelect={(year) => selectSeason(year, "picker")} />
               ) : (
                 <div
                   key={season}
