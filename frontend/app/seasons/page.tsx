@@ -64,6 +64,12 @@ export default function SeasonsPage() {
     handleSeasonSelect(year);
   };
 
+  const selectMode = (nextMode: "drivers" | "constructors") => {
+    if (nextMode === mode) return;
+    sendGTMEvent({ event: "standings_mode_change", mode: nextMode });
+    setMode(nextMode);
+  };
+
   return (
     <main className="relative min-h-screen w-full overflow-hidden">
       <div className="relative z-10 flex min-h-screen w-full items-start justify-center px-4 py-6 sm:px-6 lg:px-8">
@@ -119,7 +125,7 @@ export default function SeasonsPage() {
               season={season ?? undefined}
               onSeasonChange={(year) => selectSeason(year, "header")}
               mode={mode}
-              onModeChange={setMode}
+              onModeChange={selectMode}
             />
           </div>
 
