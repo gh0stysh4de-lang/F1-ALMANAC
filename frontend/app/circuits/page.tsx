@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { sendGTMEvent } from "@next/third-parties/google";
 import { AlmanacHeader } from "@/components/almanac-header";
 import { GlassPanel } from "@/components/glass-panel";
 import { CircuitMap } from "@/components/circuit-map";
@@ -100,6 +101,19 @@ export default function CircuitsPage() {
     }, TRANSITION_MS);
   }, []);
 
+  const selectCircuit = (id: number, method: "picker" | "search") => {
+    // Re-selecting the open circuit would hide the content with nothing to reload it.
+    if (id === circuitId) return;
+    sendGTMEvent({ event: "circuit_select", circuit_id: id, selection_method: method });
+    handleCircuitSelect(id);
+  };
+
+  const selectTopMode = (nextMode: Mode) => {
+    if (nextMode === topMode) return;
+    sendGTMEvent({ event: "circuit_top_mode_change", mode: nextMode });
+    setTopMode(nextMode);
+  };
+
   useEffect(() => {
     revealContent();
 
@@ -198,7 +212,7 @@ export default function CircuitsPage() {
             <AlmanacHeader
               variant="circuits"
               rightSlot={
-                <CircuitSearch selectedId={circuitId} onSelect={handleCircuitSelect} />
+                <CircuitSearch selectedId={circuitId} onSelect={(id) => selectCircuit(id, "search")} />
               }
             />
           </div>
@@ -215,7 +229,7 @@ export default function CircuitsPage() {
               }}
             >
               {circuitId === null ? (
-                <CircuitPicker onSelect={handleCircuitSelect} />
+                <CircuitPicker onSelect={(id) => selectCircuit(id, "picker")} />
               ) : (
                 <div key={circuitId} className="flex min-h-0 flex-1 flex-col gap-4">
                 <div className="shrink-0">
@@ -234,7 +248,7 @@ export default function CircuitsPage() {
                     glowLevel="soft"
                     className="flex min-h-0 flex-col"
                     bodyClassName="flex min-h-0 flex-1 flex-col"
-                    action={<ModeToggle mode={topMode} onChange={setTopMode} />}
+                    action={<ModeToggle mode={topMode} onChange={selectTopMode} />}
                   >
                     <CircuitTopEntities circuitId={circuitId} mode={topMode} />
                   </GlassPanel>
