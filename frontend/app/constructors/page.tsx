@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { sendGTMEvent } from "@next/third-parties/google";
 import { createPortal } from "react-dom";
 import { AlmanacHeader } from "@/components/almanac-header";
 import { ConstructorSearch } from "@/components/constructor-search";
@@ -129,6 +130,13 @@ export default function ConstructorsPage() {
     }, 200);
   }, []);
 
+  const selectConstructor = (id: number, method: "picker" | "search") => {
+    // Re-selecting the open team would hide the content with nothing to reload it.
+    if (id === selectedId) return;
+    sendGTMEvent({ event: "constructor_select", constructor_id: id, selection_method: method });
+    handleConstructorSelect(id);
+  };
+
   useEffect(() => {
     revealContent();
 
@@ -244,7 +252,7 @@ export default function ConstructorsPage() {
               rightSlot={
                 <ConstructorSearch
                   selectedId={selectedId}
-                  onSelect={handleConstructorSelect}
+                  onSelect={(id) => selectConstructor(id, "search")}
                 />
               }
             />
@@ -263,7 +271,7 @@ export default function ConstructorsPage() {
               }}
             >
               {selectedId === null ? (
-                <ConstructorPicker onSelect={handleConstructorSelect} />
+                <ConstructorPicker onSelect={(id) => selectConstructor(id, "picker")} />
               ) : (
                 <ConstructorDashboard
                   key={selectedId}
