@@ -113,6 +113,8 @@ export default function DriversPage() {
   }, []);
 
   const selectDriver = (id: number, method: "picker" | "search") => {
+    // Re-selecting the open driver would hide the content with nothing to reload it.
+    if (id === selectedId) return;
     sendGTMEvent({ event: "driver_select", driver_id: id, selection_method: method });
     handleDriverSelect(id);
   };
