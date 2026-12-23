@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { sendGTMEvent } from "@next/third-parties/google";
 import { Sparkles, X, Send, Loader2, ChevronDown, ChevronUp, Info } from "lucide-react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -134,7 +135,10 @@ function SqlDisclosure({ items }: { items: GeneratedSql[] }) {
     <div className="mt-2">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          sendGTMEvent({ event: "ai_sql_toggle", action: open ? "close" : "open" });
+          setOpen(!open);
+        }}
         className="flex items-center gap-1 text-[11px] italic transition-opacity hover:opacity-80"
         style={{ color: MUTED_TEXT }}
       >
@@ -199,15 +203,22 @@ export function AiChat() {
     setInput("");
     setLoading(true);
 
+    // Only technical facts go to analytics, never the question or answer text.
+    sendGTMEvent({ event: "ai_question_submit", question_length: question.length });
+    const startedAt = Date.now();
+    let responded = false;
+
     try {
       const res = await fetch("/api/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question, history }),
       });
+      responded = true;
       const data = await res.json();
 
       if (!res.ok) {
+        sendGTMEvent({ event: "ai_response_error", error_type: "server", response_time_ms: Date.now() - startedAt });
         setMessages((prev) => [
           ...prev,
           {
@@ -220,6 +231,7 @@ export function AiChat() {
         return;
       }
 
+      sendGTMEvent({ event: "ai_response_success", response_time_ms: Date.now() - startedAt });
       setMessages((prev) => [
         ...prev,
         {
@@ -230,6 +242,8 @@ export function AiChat() {
         },
       ]);
     } catch {
+      // A reply that isn't JSON (e.g. a platform timeout page) is a server error too.
+      sendGTMEvent({ event: "ai_response_error", error_type: responded ? "server" : "network", response_time_ms: Date.now() - startedAt });
       setMessages((prev) => [
         ...prev,
         {
@@ -442,7 +456,10 @@ export function AiChat() {
           INSIDE the open panel instead of above it. */}
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (!open) sendGTMEvent({ event: "ai_assistant_open" });
+          setOpen(!open);
+        }}
         className={`fixed right-6 z-[210] flex h-14 w-14 items-center justify-center rounded-full transition-all hover:scale-105 ${
           open ? "bottom-[456px]" : "bottom-6"
         }`}
