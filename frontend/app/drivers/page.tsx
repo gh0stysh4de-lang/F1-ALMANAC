@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { sendGTMEvent } from "@next/third-parties/google";
 import { AlmanacHeader } from "@/components/almanac-header";
 import { DriverSearch } from "@/components/driver-search";
 import { GlassPanel } from "@/components/glass-panel";
@@ -110,6 +111,11 @@ export default function DriversPage() {
       selectionTimerRef.current = null;
     }, TRANSITION_MS);
   }, []);
+
+  const selectDriver = (id: number, method: "picker" | "search") => {
+    sendGTMEvent({ event: "driver_select", driver_id: id, selection_method: method });
+    handleDriverSelect(id);
+  };
 
   useEffect(() => {
     revealContent();
@@ -227,7 +233,7 @@ export default function DriversPage() {
               rightSlot={
                 <DriverSearch
                   selectedId={selectedId}
-                  onSelect={handleDriverSelect}
+                  onSelect={(id) => selectDriver(id, "search")}
                 />
               }
             />
@@ -245,7 +251,7 @@ export default function DriversPage() {
               }}
             >
               {selectedId === null ? (
-                <DriverPicker onSelect={handleDriverSelect} />
+                <DriverPicker onSelect={(id) => selectDriver(id, "picker")} />
               ) : (
                 <DriverDashboard
                   key={selectedId}
